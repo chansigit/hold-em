@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>德州扑克练习台</title>
+<style>
+  :root {
+    --felt: #14724a; --felt-edge: #0c4a30; --gold: #e7c66b;
+    --ink: #1c2430; --card-red: #d23b3b; --card-black: #1c2430;
+    --good: #2faf5e; --bad: #d9544d; --panel: #1b222c; --muted: #8a97a6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: -apple-system, "PingFang SC", "Segoe UI", sans-serif;
+    background: radial-gradient(circle at 50% 0%, #2a3340, #11151b 70%);
+    color: #eef2f6; height: 100vh; display: flex; flex-direction: column; overflow: hidden;
+  }
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 22px; background: #0d1014; border-bottom: 1px solid #242c36; flex: 0 0 auto;
+  }
+  header h1 { font-size: 17px; margin: 0; letter-spacing: 1px; color: var(--gold); }
+  .meta { display: flex; gap: 18px; font-size: 13px; color: var(--muted); }
+  .meta b { color: #eef2f6; font-weight: 600; }
+  .pnl-pos { color: var(--good); } .pnl-neg { color: var(--bad); }
+
+  /* table area flexes to fill the space between header and the (always-visible) panel */
+  #table-wrap { flex: 1 1 auto; min-height: 0; display: flex; justify-content: center; align-items: center; padding: 10px 12px; }
+  #table {
+    position: relative; aspect-ratio: 16 / 11;
+    /* sized so the table never grows tall enough to push the control panel off-screen */
+    width: min(92vw, calc((100vh - 250px) * 1.4545), 860px);
+    background: radial-gradient(ellipse at center, var(--felt), var(--felt-edge));
+    border: 10px solid #5b3d23; border-radius: 46% / 50%;
+    box-shadow: inset 0 0 60px rgba(0,0,0,.45), 0 12px 40px rgba(0,0,0,.5);
+  }
+  /* center: board + pot */
+  #center { position: absolute; left: 50%; top: 42%; transform: translate(-50%,-50%); text-align: center; width: 80%; }
+  #board { display: flex; gap: 7px; justify-content: center; min-height: 64px; }
+  #pot { margin-top: 10px; font-size: 15px; color: var(--gold); }
+  #pot b { color: #fff; font-size: 17px; }
+  #phase { font-size: 12px; color: var(--muted); letter-spacing: 2px; margin-top: 2px; }
+  #message {
+    position: absolute; left: 50%; top: 70%; transform: translate(-50%,-50%);
+    font-size: 13px; color: #dfe7ef; background: rgba(0,0,0,.32);
+    padding: 5px 14px; border-radius: 20px; max-width: 70%; text-align: center;
+    min-height: 0; transition: opacity .2s; pointer-events: none;
+  }
+
+  /* cards */
+  .card {
+    width: 42px; height: 60px; border-radius: 6px; background: #fbfbf7;
+    display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
+    font-weight: 700; box-shadow: 0 2px 4px rgba(0,0,0,.35); position: relative;
+    border: 1px solid #d6d6cc;
+  }
+  .card .r { font-size: 20px; line-height: 1; } .card .s { font-size: 16px; line-height: 1; }
+  .card.red { color: var(--card-red); } .card.black { color: var(--card-black); }
+  .card.small { width: 30px; height: 43px; } .card.small .r { font-size: 14px; } .card.small .s { font-size: 12px; }
+  .card.back {
+    background: repeating-linear-gradient(45deg, #2b4c8c, #2b4c8c 5px, #24407a 5px, #24407a 10px);
+    border: 1px solid #1b2c54;
+  }
+
+  /* seats */
+  .seat {
+    position: absolute; transform: translate(-50%,-50%);
+    width: 132px; text-align: center;
+  }
+  .seat .plate {
+    background: var(--panel); border: 1px solid #313b47; border-radius: 12px;
+    padding: 7px 8px 8px; box-shadow: 0 4px 12px rgba(0,0,0,.4); position: relative;
+  }
+  .seat.current .plate { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold), 0 4px 16px rgba(231,198,107,.4); }
+  .seat.folded { opacity: .4; }
+  /* winners glow at showdown */
+  @keyframes winnerGlow {
+    from { box-shadow: 0 0 0 2px #b9ff6b, 0 0 14px 3px rgba(150,255,90,.55); }
+    to   { box-shadow: 0 0 0 3px #e6ff9b, 0 0 34px 10px rgba(150,255,90,.95); }
+  }
+  .seat.winner .plate { border-color: #b9ff6b; animation: winnerGlow .8s ease-in-out infinite alternate; }
+  .seat.winner .name::before { content: "🏆 "; }
+  /* still-in players: yet-to-act vs already-acted this betting round */
+  .seat.pending .plate { border-color: #5ac8ff; box-shadow: 0 0 0 2px rgba(90,200,255,.55), 0 4px 14px rgba(0,0,0,.4); }
+  .seat.done .plate { opacity: .68; }
+  .seat-status { font-size: 10px; padding: 1px 8px; border-radius: 8px; display: inline-block; margin-top: 3px; }
+  .seat-status.pending { background: rgba(90,200,255,.18); color: #79ccff; }
+  .seat-status.now { background: rgba(231,198,107,.22); color: var(--gold); }
+  .seat-status.done { background: rgba(255,255,255,.07); color: #93a0ae; }
+  .htype { font-size: 11px; margin-top: 3px; padding: 1px 8px; border-radius: 8px;
+    background: rgba(255,255,255,.08); color: #cfd8e2; display: inline-block; }
+  .htype.win { background: rgba(150,255,90,.18); color: #b9ff6b; font-weight: 600; }
+  .seat .name { font-size: 13px; font-weight: 600; }
+  .seat .tag { font-size: 10px; color: var(--muted); height: 13px; overflow: hidden; }
+  .seat .chips { font-size: 13px; color: var(--gold); margin-top: 1px; }
+  .seat .cards { display: flex; gap: 4px; justify-content: center; margin: 5px 0 2px; min-height: 43px; }
+  .seat.me .plate { border-color: #3a6ea5; }
+  .last-action {
+    position: absolute; top: -10px; left: 50%; transform: translate(-50%,0);
+    background: #0c1116; border: 1px solid #39434f; color: #cfe0ee;
+    font-size: 11px; padding: 1px 8px; border-radius: 10px; white-space: nowrap;
+  }
+  .bet-chip {
+    margin-top: 4px; font-size: 11px; color: #fff; background: rgba(0,0,0,.35);
+    display: inline-block; padding: 1px 9px; border-radius: 10px; min-height: 16px;
+  }
+  .btn-dealer {
+    position: absolute; bottom: -8px; right: -6px; width: 20px; height: 20px;
+    background: #fff; color: #1c2430; border-radius: 50%; font-size: 11px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 3px rgba(0,0,0,.5);
+  }
+
+  /* bottom panel — always visible (never scrolls off) */
+  #panel { max-width: 920px; margin: 0 auto; padding: 8px 14px 12px; width: 100%; flex: 0 0 auto; }
+  #analysis {
+    display: flex; gap: 10px; flex-wrap: wrap; justify-content: center;
+    margin-bottom: 10px; min-height: 0;
+  }
+  .stat {
+    background: var(--panel); border: 1px solid #2c343f; border-radius: 10px;
+    padding: 6px 14px; text-align: center; min-width: 92px;
+  }
+  .stat .k { font-size: 11px; color: var(--muted); }
+  .stat .v { font-size: 19px; font-weight: 700; margin-top: 2px; }
+  .stat .v.good { color: var(--good); } .stat .v.bad { color: var(--bad); }
+  /* hover-reveal: keep the answer blurred until the mouse is over it (decide yourself first) */
+  .stat.hover-reveal { cursor: help; position: relative; }
+  .stat.hover-reveal .v { filter: blur(7px); transition: filter .12s; user-select: none; }
+  .stat.hover-reveal:hover .v { filter: none; }
+  .stat.hover-reveal .k::after { content: " 👁"; opacity: .6; font-size: 10px; }
+  /* explanation bubble: pops above the box on hover */
+  .stat.hover-reveal .why {
+    display: none; position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%);
+    margin-bottom: 8px; width: 248px; background: #11161d; border: 1px solid var(--gold);
+    border-radius: 9px; padding: 9px 11px; font-size: 12px; line-height: 1.55; color: #dfe7ef;
+    text-align: left; white-space: normal; z-index: 60; box-shadow: 0 8px 24px rgba(0,0,0,.55);
+  }
+  .stat.hover-reveal .why b { color: var(--gold); }
+  .stat.hover-reveal:hover .why { display: block; }
+  .draws { display: inline-flex; gap: 6px; }
+  .draw-tag { background: #2a3d2f; color: #7fd99a; font-size: 12px; padding: 2px 8px; border-radius: 8px; }
+
+  #controls { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .btn-row { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+  button.act {
+    font-size: 15px; font-weight: 600; padding: 12px 26px; border-radius: 10px;
+    border: none; cursor: pointer; color: #fff; transition: transform .05s, filter .15s;
+  }
+  button.act:active { transform: translateY(1px); }
+  button.act:disabled { opacity: .4; cursor: not-allowed; }
+  .b-fold { background: #6b7480; } .b-check { background: #3a6ea5; }
+  .b-call { background: #2f8f6a; } .b-raise { background: #c5893a; }
+  .b-next { background: var(--gold); color: #1c2430; }
+
+  /* raise controls float as a popover above the action buttons so they are
+     always on screen regardless of window height and never push layout */
+  #raise-box {
+    display: none; position: fixed; left: 50%; bottom: 78px; transform: translateX(-50%);
+    align-items: center; gap: 14px; background: #232c37;
+    border: 1px solid var(--gold); border-radius: 12px; padding: 12px 18px;
+    flex-wrap: wrap; justify-content: center; z-index: 40;
+    box-shadow: 0 10px 30px rgba(0,0,0,.6); max-width: 94vw;
+  }
+  #raise-box.show { display: flex; }
+  #raise-slider { width: min(46vw, 320px); }
+  #raise-amt { width: 90px; font-size: 16px; padding: 6px; border-radius: 6px; border: 1px solid #3a4350; background: #0d1116; color: #fff; text-align: center; }
+  .quick { display: flex; gap: 7px; }
+  .quick button { font-size: 12px; padding: 6px 10px; border-radius: 7px; border: 1px solid #3a4350; background: #232c37; color: #cfe0ee; cursor: pointer; }
+  .quick button:hover { background: #2d3744; }
+
+  /* live action-log panel — floats on the right, draggable, semi-transparent */
+  #log-panel {
+    display: none; position: fixed; top: 74px; right: 16px; width: min(260px, 42vw);
+    max-height: 72vh; flex-direction: column; background: rgba(20,26,34,.82);
+    backdrop-filter: blur(7px); -webkit-backdrop-filter: blur(7px);
+    border: 1px solid #3a4655; border-radius: 12px; overflow: hidden;
+    box-shadow: 0 14px 40px rgba(0,0,0,.5); z-index: 45;
+  }
+  #log-panel.show { display: flex; }
+  .side-head {
+    cursor: move; user-select: none; -webkit-user-select: none; touch-action: none;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 9px 14px; border-bottom: 1px solid rgba(255,255,255,.08); background: rgba(255,255,255,.05);
+  }
+  .side-head h2 { margin: 0; font-size: 14px; color: #cfe0ee; }
+  .side-body { padding: 8px 14px 12px; overflow: auto; }
+
+  /* review overlay */
+  /* review panel: a draggable, semi-transparent floating window — no backdrop,
+     so the table stays visible behind it */
+  #review { display: none; }
+  #review.show { display: block; }
+  .review-card {
+    position: fixed; top: 74px; left: 24px; width: min(440px, 92vw);
+    max-height: 78vh; display: flex; flex-direction: column;
+    background: rgba(20,26,34,.82); backdrop-filter: blur(7px); -webkit-backdrop-filter: blur(7px);
+    border: 1px solid var(--gold); border-radius: 14px;
+    box-shadow: 0 16px 50px rgba(0,0,0,.55); z-index: 55; overflow: hidden;
+  }
+  .review-head {
+    cursor: move; user-select: none; -webkit-user-select: none;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 11px 16px; border-bottom: 1px solid rgba(255,255,255,.09);
+    background: rgba(231,198,107,.10); touch-action: none;
+  }
+  .review-head h2 { margin: 0; color: var(--gold); font-size: 16px; }
+  .review-head .drag-hint { font-size: 11px; color: var(--muted); }
+  .review-body { padding: 14px 18px 16px; overflow: auto; }
+  .review-card h2 { margin: 0 0 6px; color: var(--gold); font-size: 18px; }
+  .winners { margin: 10px 0 16px; }
+  .winner { font-size: 15px; padding: 4px 0; }
+  .winner b { color: var(--good); }
+  table.dec { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 6px; }
+  table.dec th, table.dec td { padding: 6px 8px; border-bottom: 1px solid #29313c; text-align: center; }
+  table.dec th { color: var(--muted); font-weight: 500; }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 14px; line-height: 1.5; }
+  #start-screen { position: fixed; inset: 0; background: rgba(8,10,14,.9); z-index: 60; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 18px; }
+  #start-screen h2 { color: var(--gold); }
+</style>
+</head>
+<body>
+<header>
+  <h1>♠ 德州扑克练习台 ♥</h1>
+  <div class="meta">
+    <span>盲注 <b id="blinds">–</b></span>
+    <span>第 <b id="handno">0</b> 手</span>
+    <span>盈亏 <b id="pnl">0</b></span>
+  </div>
+</header>
+
+<div id="table-wrap">
+  <div id="table">
+    <div id="center">
+      <div id="board"></div>
+      <div id="pot"></div>
+      <div id="phase"></div>
+    </div>
+    <div id="message"></div>
+    <!-- seats injected here -->
+  </div>
+</div>
+
+<div id="panel">
+  <div id="analysis"></div>
+  <div id="controls">
+    <div class="btn-row" id="action-buttons"></div>
+    <div id="raise-box">
+      <div class="quick" id="quick-sizes"></div>
+      <input type="range" id="raise-slider">
+      <input type="number" id="raise-amt">
+      <button class="act b-raise" id="raise-confirm">✓ Raise</button>
+    </div>
+  </div>
+</div>
+
+<div id="review">
+  <div class="review-card" id="review-card">
+    <div class="review-head" id="review-head">
+      <h2>本手复盘</h2>
+      <span class="drag-hint">⠿ 可拖动</span>
+    </div>
+    <div class="review-body">
+      <div class="winners" id="rv-winners"></div>
+      <div id="rv-decisions"></div>
+      <div class="hint">桌面上已摊开所有人的底牌。绿色"划算"表示当时按底池赔率跟注在数学上有利。</div>
+      <div style="text-align:center; margin-top:18px;">
+        <button class="act b-next" id="rv-next">Next Hand →</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- live action log — separate panel on the right -->
+<div id="log-panel">
+  <div class="side-head" id="log-head">
+    <h2>操作记录</h2>
+    <span class="drag-hint">⠿ 可拖动</span>
+  </div>
+  <div class="side-body" id="log-body"></div>
+</div>
+
+<div id="start-screen">
+  <h2>♠ ♥ ♦ ♣ 德州扑克练习台</h2>
+  <p style="color:#aab4c0; max-width:420px; text-align:center; line-height:1.6">
+    6人现金桌：你 vs 5个不同性格的AI。真随机发牌，实时显示胜率与底池赔率，每手结束复盘。
+  </p>
+  <button class="act b-next" id="start-btn">Start</button>
+</div>
+
+<script>
+const SUIT = { c:{sym:"♣",red:false}, d:{sym:"♦",red:true}, h:{sym:"♥",red:true}, s:{sym:"♠",red:false} };
+// 6-max seat coordinates (% of table), human at bottom center
+const SEAT_POS = [
+  {l:50,t:90}, {l:11,t:73}, {l:7,t:31}, {l:50,t:11}, {l:93,t:31}, {l:89,t:73},
+];
+let snap = null;
+let curMin = 0, curMax = 0;   // legal raise-to bounds for the open raise box
+const CHIP = 5;               // smallest chip denomination; raises snap to multiples of 5
+
+function cardEl(code, small=false) {
+  const d = document.createElement("div");
+  if (!code) { d.className = "card back" + (small?" small":""); return d; }
+  const rank = code.slice(0, -1).replace("T", "10");
+  const su = SUIT[code.slice(-1)];
+  d.className = "card " + (su.red ? "red" : "black") + (small ? " small" : "");
+  d.innerHTML = `<span class="r">${rank}</span><span class="s">${su.sym}</span>`;
+  return d;
+}
+
+function render(s) {
+  snap = s;
+  document.getElementById("blinds").textContent = `${s.blinds.sb}/${s.blinds.bb}`;
+  document.getElementById("handno").textContent = s.hand_no;
+  const pnlEl = document.getElementById("pnl");
+  pnlEl.textContent = (s.human_pnl >= 0 ? "+" : "") + s.human_pnl;
+  pnlEl.className = s.human_pnl >= 0 ? "pnl-pos" : "pnl-neg";
+
+  // board
+  const board = document.getElementById("board");
+  board.innerHTML = "";
+  s.board.forEach(c => board.appendChild(cardEl(c)));
+  for (let i = s.board.length; i < 5; i++) {
+    const ph = document.createElement("div");
+    ph.className = "card"; ph.style.opacity = ".12"; ph.style.background = "transparent";
+    ph.style.border = "1px dashed rgba(255,255,255,.25)"; board.appendChild(ph);
+  }
+  document.getElementById("pot").innerHTML = s.hand_over ? "" : `底池 <b>${s.pot}</b>`;
+  document.getElementById("phase").textContent = phaseName(s.phase);
+  const msg = document.getElementById("message");
+  msg.textContent = s.message || "";
+  msg.style.opacity = s.message ? "1" : "0";
+
+  renderSeats(s);
+
+  if (s.is_human_turn) renderAnalysis(s.analysis); else document.getElementById("analysis").innerHTML = "";
+  renderControls(s);
+  renderLog(s);
+
+  if (s.hand_over) showReview(s); else hideReview();
+}
+
+function renderLog(s) {
+  const panel = document.getElementById("log-panel");
+  if (!s.log || !s.log.length) { panel.classList.remove("show"); return; }
+  document.getElementById("log-body").innerHTML = logHtml(s.log);
+  panel.classList.add("show");
+}
+
+function phaseName(p) {
+  return { PREFLOP:"翻牌前", FLOP:"翻牌", TURN:"转牌", RIVER:"河牌", SETTLE:"结算" }[p] || p;
+}
+
+function renderSeats(s) {
+  document.querySelectorAll(".seat").forEach(e => e.remove());
+  const table = document.getElementById("table");
+  const winners = (s.hand_over && s.review) ? new Set(s.review.winners.map(w => w.seat)) : null;
+  s.seats.forEach((p, i) => {
+    const pos = SEAT_POS[i] || {l:50,t:50};
+    const seat = document.createElement("div");
+    const isWinner = winners && winners.has(i);
+    const pending = p.acted === false && !p.is_current;   // still in, yet to act this round
+    const done = p.acted === true && !p.is_current;        // still in, already acted this round
+    seat.className = "seat" + (p.is_human ? " me" : "") +
+      (p.is_current ? " current" : "") +
+      (isWinner ? " winner" : "") +
+      (pending ? " pending" : "") +
+      (done ? " done" : "") +
+      ((!isWinner && (p.state === "OUT" || p.state === "SKIP")) ? " folded" : "");
+    seat.style.left = pos.l + "%"; seat.style.top = pos.t + "%";
+
+    const cards = document.createElement("div");
+    cards.className = "cards";
+    const showCards = p.cards;            // null => hidden (render backs if still in hand)
+    const inHand = !(p.state === "OUT" || p.state === "SKIP");
+    if (showCards) showCards.forEach(c => cards.appendChild(cardEl(c, true)));
+    else if (inHand && !s.hand_over) { cards.appendChild(cardEl(null, true)); cards.appendChild(cardEl(null, true)); }
+
+    const tag = p.is_human ? "（你）" : (p.personality_blurb || "");
+    const la = p.last_action ? `<div class="last-action">${p.last_action}</div>` : "";
+    const bet = p.bet > 0 ? `<div class="bet-chip">Bet ${p.bet}</div>` : `<div class="bet-chip"></div>`;
+    const dealer = p.is_button ? `<div class="btn-dealer">D</div>` : "";
+    // at showdown, label each contesting player's made hand type
+    const htype = p.hand_type ? `<div class="htype${isWinner ? " win" : ""}">${p.hand_type}</div>` : "";
+    // during play, label whether a still-in player has acted this betting round
+    const status = p.is_current ? `<div class="seat-status now">行动中…</div>`
+                 : pending ? `<div class="seat-status pending">待行动</div>`
+                 : done && p.state !== "ALL_IN" ? `<div class="seat-status done">已行动</div>` : "";
+
+    const plate = document.createElement("div");
+    plate.className = "plate";
+    plate.innerHTML = la +
+      `<div class="name">${p.name}</div>` +
+      `<div class="tag">${tag}</div>` +
+      `<div class="chips">${p.chips}</div>` + htype + status + dealer;
+    plate.querySelector(".chips").insertAdjacentElement("beforebegin", cards);
+
+    seat.appendChild(plate);
+    seat.insertAdjacentHTML("beforeend", bet);
+    table.appendChild(seat);
+  });
+}
+
+function renderAnalysis(a) {
+  if (!a) return;
+  const pct = x => (x * 100).toFixed(1) + "%";
+  let verdictHtml = "";
+  if (a.verdict) {
+    const eqP = (a.equity * 100).toFixed(0), odP = (a.pot_odds * 100).toFixed(0);
+    const why = a.verdict === "划算"
+      ? `跟注 <b>${a.to_call}</b>：按底池赔率，长期至少要赢 <b>${odP}%</b> 才回本。你的胜率 <b>${eqP}%</b> ≥ ${odP}%，长期跟注赚钱 → <b>划算</b>。`
+      : `跟注 <b>${a.to_call}</b>：按底池赔率，长期至少要赢 <b>${odP}%</b> 才回本。你的胜率 <b>${eqP}%</b> &lt; ${odP}%，长期跟注亏钱 → <b>不划算</b>。`;
+    verdictHtml = `<div class="stat hover-reveal"><div class="k">跟注是否划算</div><div class="v ${a.verdict==="划算"?"good":"bad"}">${a.verdict}</div><div class="why">${why}</div></div>`;
+  }
+  const draws = (a.draws && a.draws.length)
+    ? `<div class="stat"><div class="k">听牌</div><div class="v" style="font-size:14px"><span class="draws">${a.draws.map(d=>`<span class="draw-tag">${d}</span>`).join("")}</span></div></div>` : "";
+  document.getElementById("analysis").innerHTML =
+    `<div class="stat"><div class="k">实时胜率 (vs ${a.opponents}家)</div><div class="v ${a.equity>=0.5?"good":""}">${pct(a.equity)}</div></div>` +
+    `<div class="stat"><div class="k">当前牌型</div><div class="v" style="font-size:15px">${a.hand_type}</div></div>` +
+    `<div class="stat"><div class="k">底池赔率</div><div class="v">${a.to_call>0?pct(a.pot_odds):"—"}</div></div>` +
+    verdictHtml + draws;
+}
+
+function renderControls(s) {
+  const row = document.getElementById("action-buttons");
+  const raiseBox = document.getElementById("raise-box");
+  row.innerHTML = ""; raiseBox.classList.remove("show");
+  if (!s.is_human_turn) return;
+  // The raise-confirm button is a persistent element (not rebuilt with the row),
+  // so re-enable it each turn — act() disabled it on the previous submit.
+  document.getElementById("raise-confirm").disabled = false;
+  const m = s.moves;
+
+  if (m.actions.includes("FOLD")) row.appendChild(mkBtn("Fold", "b-fold", () => act("FOLD")));
+  if (m.actions.includes("CHECK")) row.appendChild(mkBtn("Check", "b-check", () => act("CHECK")));
+  if (m.actions.includes("CALL")) row.appendChild(mkBtn(`Call ${m.to_call}`, "b-call", () => act("CALL")));
+  if (m.actions.includes("RAISE") && m.raise_min != null) {
+    const allInOnly = m.raise_min === m.raise_max;
+    const label = allInOnly ? `All-in ${m.raise_max}` : "Raise…";
+    row.appendChild(mkBtn(label, "b-raise", () => {
+      if (allInOnly) act("RAISE", m.raise_max); else toggleRaiseBox(s);
+    }));
+  }
+}
+
+function mkBtn(text, cls, fn) {
+  const b = document.createElement("button");
+  b.className = "act " + cls; b.textContent = text; b.onclick = fn; return b;
+}
+
+function toggleRaiseBox(s) {
+  const m = s.moves, box = document.getElementById("raise-box");
+  const slider = document.getElementById("raise-slider"), amt = document.getElementById("raise-amt");
+  if (box.classList.contains("show")) { box.classList.remove("show"); return; }
+  box.classList.add("show");
+  curMin = m.raise_min; curMax = m.raise_max;
+  slider.min = m.raise_min; slider.max = m.raise_max; slider.step = CHIP;
+  amt.min = m.raise_min; amt.max = m.raise_max; amt.step = CHIP;
+  // All sizes are absolute raise-TO totals, rounded to the chip denomination.
+  // callTotal is the level that merely calls; pot fractions are measured on the
+  // pot AFTER the human calls (pot + to_call) — standard pot-relative sizing.
+  const callTotal = (m.my_bet || 0) + m.to_call;
+  const pot = s.pot || 0;
+  const start = clampRaise(callTotal + roundChip((pot + m.to_call) * 0.66));
+  slider.value = start; amt.value = start;
+  slider.oninput = () => { amt.value = slider.value; updateRaiseLabel(); };
+  amt.oninput = () => { slider.value = amt.value; updateRaiseLabel(); };
+
+  // quick sizes: ½ pot / pot / all-in (true pot-relative raise-TO totals)
+  const quick = document.getElementById("quick-sizes");
+  quick.innerHTML = "";
+  const sizes = [
+    ["½ Pot", clampRaise(callTotal + roundChip((pot + m.to_call) * 0.5))],
+    ["Pot", clampRaise(callTotal + pot + m.to_call)],
+    ["All-in", m.raise_max],
+  ];
+  sizes.forEach(([lbl, v]) => {
+    const b = document.createElement("button");
+    b.textContent = lbl; b.onclick = () => { slider.value = v; amt.value = v; updateRaiseLabel(); };
+    quick.appendChild(b);
+  });
+  updateRaiseLabel();
+}
+
+function roundChip(x) { return Math.round(x / CHIP) * CHIP; }
+function clampRaise(v) { return Math.min(curMax, Math.max(curMin, roundChip(v))); }
+
+function updateRaiseLabel() {
+  const v = clampRaise(parseInt(document.getElementById("raise-amt").value, 10) || curMin);
+  document.getElementById("raise-confirm").textContent = `✓ Raise to ${v}`;
+}
+
+document.getElementById("raise-confirm").onclick = () => {
+  let v = parseInt(document.getElementById("raise-amt").value, 10);
+  if (Number.isNaN(v)) v = curMin;                  // empty/garbage field -> min raise
+  v = clampRaise(v);                                // round to chip + clamp to legal range
+  document.getElementById("raise-amt").value = v;
+  act("RAISE", v);
+};
+
+let busy = false;
+async function act(action, amount) {
+  if (busy) return; busy = true;
+  const btns = document.querySelectorAll("#action-buttons button, #raise-confirm");
+  btns.forEach(b => b.disabled = true);
+  try {
+    const r = await fetch("/action", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ action, amount: amount ?? null }),
+    });
+    // On success a fresh SSE snapshot rebuilds the controls; on failure we must
+    // re-enable them here, otherwise the table soft-locks until a page reload.
+    if (!r.ok) { const e = await r.json(); alert(e.error || "操作失败"); btns.forEach(b => b.disabled = false); }
+  } catch (e) { console.error(e); btns.forEach(b => b.disabled = false); }
+  busy = false;
+}
+
+async function newHand() {
+  hideReview();
+  await fetch("/newhand", { method: "POST" });
+}
+
+// Render a row of small cards (used in the review for made-hands).
+function cardSpans(codes) {
+  return (codes || []).map(c => {
+    const su = SUIT[c.slice(-1)], rank = c.slice(0, -1).replace("T", "10");
+    return `<span style="display:inline-block;color:${su.red?'#d23b3b':'#1c2430'};background:#fbfbf7;border-radius:4px;padding:1px 6px;font-weight:700;margin:0 2px;font-size:13px">${rank}${su.sym}</span>`;
+  }).join("");
+}
+
+function foldResultHtml(fr) {
+  if (!fr) return "";
+  const verdict = {
+    win:  ["#2faf5e", "本可以赢！🙈", "弃掉了赢牌"],
+    tie:  ["#e7c66b", "本可以平分", "会和赢家平分"],
+    lose: ["#7fd99a", "弃牌正确 ✅", "也会输，弃对了"],
+  }[fr.outcome];
+  return `<div style="margin:12px 0;padding:10px 14px;background:#11161d;border:1px solid ${verdict[0]};border-radius:10px">
+    <span style="color:${verdict[0]};font-weight:700">假如你没弃牌：${verdict[1]}</span>
+    <div style="margin-top:6px;font-size:13px;color:#cfd8e2">你的底牌 ${cardSpans(fr.your_cards)} → 最终成牌 <b>${fr.hand_type}</b>（${verdict[2]}）</div>
+  </div>`;
+}
+
+// When you reached showdown, show your best 5 cards so kicker decisions are clear.
+function humanShowdownHtml(hs) {
+  if (!hs) return "";
+  const color = hs.won ? "#2faf5e" : "#d9544d";
+  const note = hs.won ? "你赢了 🎉" : "你没赢 — 和赢家的成牌比一比（注意第5张踢脚）";
+  return `<div style="margin:12px 0;padding:10px 14px;background:#11161d;border:1px solid ${color};border-radius:10px">
+    <div style="color:${color};font-weight:700;font-size:13px">你的最终成牌（${hs.cn}）— ${note}</div>
+    <div style="margin-top:6px">${cardSpans(hs.cards)}</div>
+  </div>`;
+}
+
+// Ranked showdown: all contesting hands sorted strongest-first.
+function showdownHtml(sd) {
+  if (!sd || sd.length < 2) return "";
+  const medal = r => r === 1 ? "🥇" : r === 2 ? "🥈" : r === 3 ? "🥉" : r + ".";
+  return "<h2 style='font-size:15px;color:#eef2f6;margin:0 0 6px'>摊牌排名</h2>" +
+    sd.map(p => {
+      const color = p.is_winner ? "#b9ff6b" : "#cfd8e2";
+      const who = p.is_human ? `${p.name}（你）` : p.name;
+      const amt = (p.is_winner && p.amount) ? `<span style="color:#b9ff6b;font-weight:700;white-space:nowrap">+${p.amount}</span>` : "";
+      return `<div style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid #232b35;font-size:13px">
+        <span style="width:22px;text-align:center;flex:0 0 auto">${medal(p.rank)}</span>
+        <span style="flex:0 0 92px;color:${color};font-weight:${p.is_winner?700:500};overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${who}</span>
+        <span style="flex:0 0 46px;color:${color}">${p.cn}</span>
+        <span style="flex:1 1 auto">${cardSpans(p.five)}</span>
+        ${amt}
+      </div>`;
+    }).join("");
+}
+
+// Winner hand analysis — always shown, for whoever won (human or bot).
+function winnersHtml(winners) {
+  return "<h2 style='font-size:15px;color:#eef2f6;margin:0 0 6px'>赢家</h2>" +
+    winners.map(w => {
+      const desc = w.desc ? ` · ${w.desc}` : (w.hand_type ? ` · ${w.hand_type}` : "");
+      const cards = w.five ? `<div style="margin:3px 0 2px">${cardSpans(w.five)}</div>` : "";
+      return `<div class="winner">🏆 <b>${w.name}</b> 赢得 ${w.amount}<span style="color:#b9ff6b">${desc}</span>${cards}</div>`;
+    }).join("");
+}
+
+// Full play-by-play of everyone's actions, grouped by street (for the side panel).
+function logHtml(log) {
+  if (!log || !log.length) return "";
+  let html = "";
+  ["PREFLOP", "FLOP", "TURN", "RIVER"].forEach(ph => {
+    const es = log.filter(e => e.phase === ph);
+    if (!es.length) return;
+    html += `<div style="margin:6px 0 2px;color:#8a97a6;font-size:12px;letter-spacing:1px">${phaseName(ph)}</div>` +
+      es.map(e => `<div style="font-size:12.5px;padding:1px 0;color:${e.is_human?'#e7c66b':'#cfd8e2'}">${e.is_human?'▸ ':'　'}${e.name}：${e.desc}</div>`).join("");
+  });
+  return html;
+}
+
+function showReview(s) {
+  const rv = s.review; if (!rv) return;
+  document.getElementById("rv-winners").innerHTML =
+    winnersHtml(rv.winners) +          // winner hand analysis (always)
+    showdownHtml(rv.showdown) +        // full ranking when there was a showdown
+    foldResultHtml(rv.fold_result);    // your counterfactual if you folded
+  const decs = rv.decisions || [];
+  const decTable = decs.length ? (
+    "<h2 style='font-size:15px;color:#eef2f6;margin:14px 0 4px'>你的决策点</h2>" +
+    `<table class="dec"><tr><th>阶段</th><th>操作</th><th>当时胜率</th><th>底池赔率</th><th>牌型</th></tr>` +
+    decs.map(d => `<tr><td>${phaseName(d.phase)}</td><td>${d.action}</td><td>${(d.equity*100).toFixed(0)}%</td><td>${d.to_call>0?(d.pot_odds*100).toFixed(0)+"%":"—"}</td><td>${d.hand_type}</td></tr>`).join("") +
+    "</table>"
+  ) : "";
+  document.getElementById("rv-decisions").innerHTML = decTable;   // log now lives in its own panel
+  document.getElementById("review").classList.add("show");
+}
+function hideReview() { document.getElementById("review").classList.remove("show"); }
+
+// Make a floating panel draggable by its header. Position persists across hands.
+function makeDraggable(cardId, headId) {
+  const card = document.getElementById(cardId);
+  const head = document.getElementById(headId);
+  let dragging = false, offX = 0, offY = 0;
+  head.addEventListener("pointerdown", (e) => {
+    dragging = true;
+    const r = card.getBoundingClientRect();
+    offX = e.clientX - r.left; offY = e.clientY - r.top;
+    card.style.left = r.left + "px"; card.style.top = r.top + "px";
+    card.style.right = "auto"; card.style.bottom = "auto";   // switch to left/top anchoring
+    head.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  head.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    const w = card.offsetWidth, h = head.offsetHeight;
+    let nx = e.clientX - offX, ny = e.clientY - offY;
+    nx = Math.max(8 - w + 80, Math.min(nx, window.innerWidth - 80));   // keep a grab edge on screen
+    ny = Math.max(0, Math.min(ny, window.innerHeight - h));
+    card.style.left = nx + "px"; card.style.top = ny + "px";
+  });
+  const stop = (e) => { dragging = false; try { head.releasePointerCapture(e.pointerId); } catch (_) {} };
+  head.addEventListener("pointerup", stop);
+  head.addEventListener("pointercancel", stop);
+}
+makeDraggable("review-card", "review-head");
+makeDraggable("log-panel", "log-head");
+
+document.getElementById("rv-next").onclick = newHand;
+document.getElementById("start-btn").onclick = () => {
+  document.getElementById("start-screen").style.display = "none";
+  newHand();
+};
+
+// ---- SSE stream ----
+const es = new EventSource("/events");
+es.onmessage = (e) => {
+  const data = JSON.parse(e.data);
+  if (data && data.hand_no === 0 && !data.is_human_turn && !data.hand_over) {
+    // game not started yet; keep start screen
+    return;
+  }
+  document.getElementById("start-screen").style.display = "none";
+  render(data);
+};
+es.onerror = () => { /* EventSource auto-reconnects */ };
+</script>
+</body>
+</html>
